@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Trail Map">
+<meta name="robots" content="noindex,nofollow">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
+<title>Trail Map</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#8a958d;font-family:-apple-system,system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
+#stage{position:fixed;inset:0;overflow:hidden}
+#world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+#world img{display:block;pointer-events:none}
+#me{position:absolute;left:0;top:0;pointer-events:none;display:none}
+#acc{position:absolute;border-radius:50%;background:rgba(0,122,255,.15);border:1px solid rgba(0,122,255,.4);transform:translate(-50%,-50%)}
+#dot{position:absolute;width:18px;height:18px;border-radius:50%;background:#007aff;border:3px solid #fff;box-shadow:0 0 6px rgba(0,0,0,.5);transform:translate(-50%,-50%)}
+#cone{position:absolute;width:0;height:0;display:none;transform-origin:50% 100%}
+#cone::before{content:"";position:absolute;left:-22px;top:-46px;width:44px;height:46px;background:linear-gradient(to top,rgba(0,122,255,.55),rgba(0,122,255,0));clip-path:polygon(50% 100%,0 0,100% 0)}
+.btns{position:fixed;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
+.btns button{width:50px;height:50px;border-radius:12px;border:none;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.3);font-size:22px;color:#007aff}
+.btns button.on{background:#007aff;color:#fff}
+#status{position:fixed;left:12px;right:74px;bottom:calc(16px + env(safe-area-inset-bottom));background:rgba(255,255,255,.95);border-radius:12px;padding:10px 12px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.3);color:#222}
+#start{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);z-index:10}
+#start div{background:#fff;border-radius:16px;padding:22px;max-width:300px;text-align:center}
+#start h1{font-size:20px;margin:0 0 8px}#start p{font-size:14px;color:#444;margin:0 0 16px}
+#start input{font-size:17px;padding:11px;border-radius:10px;border:1px solid #bbb;width:100%;box-sizing:border-box;margin-bottom:10px}#start label{display:block;font-size:14px;color:#444;margin-bottom:14px}#err{color:#c00;font-size:14px;min-height:18px;margin:-4px 0 8px}#start button{font-size:17px;padding:12px 20px;border-radius:10px;border:none;background:#007aff;color:#fff;width:100%}
+</style></head><body>
+<div id="stage"><div id="world"><img id="map" alt=""></div>
+<div id="me"><div id="acc"></div><div id="cone"></div><div id="dot"></div></div></div>
+<div id="status">Starting…</div>
+<div class="btns"><button id="compass" title="Compass">🧭</button><button id="locate" title="Center on me">◎</button></div>
+<div id="start"><div><h1>Trail Map</h1><p>Private map. Enter the password to view.<br><br>Open it once here, then it works on the trail without service.</p><form id="f"><input id="pw" type="password" autocomplete="current-password" placeholder="Password"><div id="err"></div><label><input id="rem" type="checkbox" checked style="width:auto;margin:0 6px 0 0">Remember on this phone</label><button id="go" type="submit">Unlock map</button></form></div></div>
+<script>
+let G=null;
+const toPx=(lat,lon)=>[G.cx[0]*lon+G.cx[1]*lat+G.cx[2], G.cy[0]*lon+G.cy[1]*lat+G.cy[2]];
+const stage=document.getElementById('stage'),world=document.getElementById('world'),me=document.getElementById('me'),
+ dot=document.getElementById('dot'),acc=document.getElementById('acc'),cone=document.getElementById('cone'),st=document.getElementById('status'),
+ btnL=document.getElementById('locate'),btnC=document.getElementById('compass');
+let s=1,tx=0,ty=0,minS=.2,pos=null,follow=false,heading=null;
+function fit(){if(!G)return;const w=innerWidth,h=innerHeight;minS=Math.min(w/G.W,h/G.H);s=minS;tx=(w-G.W*s)/2;ty=(h-G.H*s)/2;render()}
+function clamp(){const w=innerWidth,h=innerHeight;s=Math.max(minS,Math.min(4,s));
+ const mw=G.W*s,mh=G.H*s;tx=mw<w?(w-mw)/2:Math.min(0,Math.max(w-mw,tx));ty=mh<h?(h-mh)/2:Math.min(0,Math.max(h-mh,ty))}
+function render(){if(!G)return;clamp();world.style.transform=`translate(${tx}px,${ty}px) scale(${s})`;
+ if(pos){const [x,y]=pos.px;const sx=tx+x*s,sy=ty+y*s;me.style.display='block';
+  [dot,acc,cone].forEach(e=>{e.style.left=sx+'px';e.style.top=sy+'px'});
+  const r=Math.max(9,pos.acc/G.mpp*s);acc.style.width=acc.style.height=2*r+'px';
+  if(heading!=null){cone.style.display='block';cone.style.transform=`rotate(${heading}deg)`}else cone.style.display='none'}}
+function centerOn(x,y){tx=innerWidth/2-x*s;ty=innerHeight/2-y*s;render()}
+// gestures
+const pts=new Map();let last=null;
+stage.addEventListener('pointerdown',e=>{stage.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);last=snap()});
+stage.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;pts.set(e.pointerId,[e.clientX,e.clientY]);const n=snap();
+ if(last&&n.k===last.k){if(n.k===2){const f=n.d/last.d,ns=Math.max(minS,Math.min(4,s*f)),r=ns/s;tx=n.cx-(last.cx-tx)*r;ty=n.cy-(last.cy-ty)*r;s=ns}
+  else{tx+=n.cx-last.cx;ty+=n.cy-last.cy}
+  if(Math.abs(n.cx-last.cx)+Math.abs(n.cy-last.cy)>2)setFollow(false);render()}last=n});
+['pointerup','pointercancel'].forEach(t=>stage.addEventListener(t,e=>{pts.delete(e.pointerId);last=snap()}));
+function snap(){const a=[...pts.values()];if(!a.length)return null;if(a.length===1)return{k:1,cx:a[0][0],cy:a[0][1]};
+ const [p,q]=a;return{k:2,cx:(p[0]+q[0])/2,cy:(p[1]+q[1])/2,d:Math.hypot(p[0]-q[0],p[1]-q[1])||1}}
+let lastTap=0;stage.addEventListener('pointerup',e=>{const t=Date.now();if(t-lastTap<300&&pts.size===0){const ns=Math.min(4,s*2),r=ns/s;tx=e.clientX-(e.clientX-tx)*r;ty=e.clientY-(e.clientY-ty)*r;s=ns;render()}lastTap=t});
+stage.addEventListener('wheel',e=>{e.preventDefault();const ns=Math.max(minS,Math.min(4,s*Math.exp(-e.deltaY/300))),r=ns/s;tx=e.clientX-(e.clientX-tx)*r;ty=e.clientY-(e.clientY-ty)*r;s=ns;render()},{passive:false});
+function setFollow(v){follow=v;btnL.classList.toggle('on',v)}
+// location
+function startGPS(){if(!navigator.geolocation){st.textContent='This browser cannot share location.';return}
+ st.textContent='Finding your location… (can take a minute outdoors)';
+ navigator.geolocation.watchPosition(p=>{const {latitude:la,longitude:lo,accuracy:a}=p.coords;const px=toPx(la,lo);
+  const first=!pos;pos={px,acc:a};const inside=px[0]>=0&&px[1]>=0&&px[0]<=G.W&&px[1]<=G.H;
+  st.textContent=inside?`You are here · accuracy ±${Math.round(a*3.28084)} ft`:'You are outside the area this map covers.';
+  if(inside&&(first||follow)){if(first){s=Math.max(s,1);setFollow(true)}centerOn(px[0],px[1])}else render()},
+ err=>{st.textContent=err.code===1?'Location is off. iPhone: Settings → Privacy & Security → Location Services → Safari Websites → While Using.':'Waiting for GPS signal… move to open sky.'},
+ {enableHighAccuracy:true,maximumAge:2000,timeout:30000})}
+
+async function unlock(pw){const buf=new Uint8Array(await (await fetch('map.enc')).arrayBuffer());
+ const salt=buf.slice(0,16),iv=buf.slice(16,28),ct=buf.slice(28);
+ const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveKey']);
+ const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['decrypt']);
+ const plain=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv},key,ct));
+ const n=new DataView(plain.buffer).getUint32(0);G=JSON.parse(new TextDecoder().decode(plain.slice(4,4+n)));
+ const img=document.getElementById('map');img.width=G.W;img.height=G.H;
+ img.src=URL.createObjectURL(new Blob([plain.slice(4+n)],{type:'image/jpeg'}));await img.decode().catch(()=>{});}
+async function tryUnlock(pw,remember){const err=document.getElementById('err'),btn=document.getElementById('go');
+ btn.disabled=true;btn.textContent='Unlocking…';err.textContent='';
+ try{await unlock(pw);try{remember?localStorage.setItem('tmk',pw):localStorage.removeItem('tmk')}catch(e){}
+  document.getElementById('start').remove();fit();startGPS();return true}
+ catch(e){err.textContent=e.name==='OperationError'?'Wrong password.':'Could not load the map. Connect to WiFi and try again.';try{localStorage.removeItem('tmk')}catch(x){}}
+ btn.disabled=false;btn.textContent='Unlock map';return false}
+document.getElementById('f').onsubmit=e=>{e.preventDefault();tryUnlock(document.getElementById('pw').value,document.getElementById('rem').checked)};
+(()=>{let s=null;try{s=localStorage.getItem('tmk')}catch(e){}if(s)tryUnlock(s,true)})();
+btnL.onclick=()=>{if(pos){if(s<1)s=1;setFollow(true);centerOn(pos.px[0],pos.px[1])}};
+// compass
+function onOri(e){let h=e.webkitCompassHeading!=null?e.webkitCompassHeading:(e.absolute&&e.alpha!=null?360-e.alpha:null);if(h==null)return;
+ h+= (screen.orientation&&screen.orientation.angle)||0; heading=h+0.6; render()}
+btnC.onclick=async()=>{if(btnC.classList.contains('on')){removeEventListener('deviceorientation',onOri);heading=null;btnC.classList.remove('on');render();return}
+ try{if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission){const r=await DeviceOrientationEvent.requestPermission();if(r!=='granted')return}
+ addEventListener('deviceorientation',onOri);btnC.classList.add('on')}catch(e){}};
+addEventListener('resize',()=>{if(!G)return;minS=Math.min(innerWidth/G.W,innerHeight/G.H);if(s<minS)s=minS;render()});
+
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
